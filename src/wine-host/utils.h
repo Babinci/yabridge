@@ -25,6 +25,7 @@
 
 #include <windows.h>
 #include <asio/dispatch.hpp>
+#include <asio/executor_work_guard.hpp>
 #include <asio/io_context.hpp>
 #include <function2/function2.hpp>
 
@@ -253,6 +254,19 @@ class MainContext {
         return result;
     }
 
+#ifdef WITH_ARA
+    template <std::invocable F>
+    std::future<std::invoke_result_t<F>> run_in_ara_context(F&& fn) {
+        using Result = std::invoke_result_t<F>;
+        std::packaged_task<Result()> call_fn(std::forward<F>(fn));
+        std::future<Result> result = call_fn.get_future();
+        asio::dispatch(ara_context_, std::move(call_fn));
+        return result;
+    }
+
+    void poll_ara_context() { ara_context_.poll_one(); }
+#endif
+
     /**
      * Run a task within the IO context. The difference with `run_in_context()`
      * is that this version does not guarantee that it's going to be executed as
@@ -308,6 +322,11 @@ class MainContext {
     asio::io_context context_;
 
    private:
+#ifdef WITH_ARA
+    asio::io_context ara_context_;
+    asio::executor_work_guard<asio::io_context::executor_type> ara_work_guard_{
+        ara_context_.get_executor()};
+#endif
     /**
      * Start a timer to periodically check whether the host processes belong to
      * all active plugin bridges are still alive. We will shut down the plugin

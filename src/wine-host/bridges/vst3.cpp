@@ -177,12 +177,26 @@ void Vst3Bridge::run() {
             return fn(dc->dc_instance->documentControllerInterface,
                       dc->dc_instance->documentControllerRef);
         }
-        return main_context_
-            .run_in_context([dc, fn = std::forward<F>(fn)]() mutable -> R {
+        using Result = std::conditional_t<std::is_void_v<R>, bool, R>;
+        auto call = [dc, fn = std::forward<F>(fn)]() mutable -> Result {
+            if constexpr (std::is_void_v<R>) {
+                fn(dc->dc_instance->documentControllerInterface,
+                   dc->dc_instance->documentControllerRef);
+                return true;
+            } else {
                 return fn(dc->dc_instance->documentControllerInterface,
                           dc->dc_instance->documentControllerRef);
-            })
-            .get();
+            }
+        };
+        if (auto result = mutual_recursion_.maybe_handle(std::move(call))) {
+            if constexpr (!std::is_void_v<R>)
+                return *result;
+        } else {
+            if constexpr (std::is_void_v<R>)
+                main_context_.run_in_ara_context(std::move(call)).get();
+            else
+                return main_context_.run_in_ara_context(std::move(call)).get();
+        }
     };
 #endif
     sockets_.host_plugin_control_.receive_messages(
