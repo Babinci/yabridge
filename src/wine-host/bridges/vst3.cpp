@@ -1995,7 +1995,8 @@ void Vst3Bridge::run() {
             -> YaAra::NotifyModelUpdates::Response {
             auto* dc = resolve_dc(r.ara_dc_id);
             if (dc && dc->dc_instance)
-                dc_call(dc, [](auto* iface, auto dcr) {
+                dc_call(dc, [this](auto* iface, auto dcr) {
+                    main_context_.mark_ara_call_periodic();
                     iface->notifyModelUpdates(dcr);
                 });
             return Ack{};

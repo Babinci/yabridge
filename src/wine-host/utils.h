@@ -18,6 +18,8 @@
 
 #include "use-linux-asio.h"
 
+#include <chrono>
+#include <cstdlib>
 #include <future>
 #include <memory>
 #include <optional>
@@ -264,7 +266,42 @@ class MainContext {
         return result;
     }
 
-    void poll_ara_context() { ara_context_.poll_one(); }
+    /**
+     * Run one queued ARA document controller call. With `YABRIDGE_ARA_BURST_MS`
+     * set, keep running the calls that the host sends right after it (each one
+     * within that many milliseconds of the previous one finishing) before
+     * returning to the Win32 message loop. A Windows host makes such a
+     * sequence (for instance `endEditing()`, `getPlaybackRegionHeadAndTailTime()`,
+     * `beginRestoringDocumentFromArchive()` and
+     * `endRestoringDocumentFromArchive()` when it loads a project) from its GUI
+     * thread without dispatching window messages in between, so the plugin's
+     * own posted messages and timers never run inside the sequence. Synchro
+     * Arts RePitch drops the restored note edits when one of its JUCE messages
+     * runs between those calls. `notifyModelUpdates()`, which hosts call
+     * periodically on their own, does not start such a burst, and a burst
+     * returns to the message loop after one second at most.
+     */
+    void poll_ara_context() {
+        ara_call_starts_burst_ = true;
+        if (ara_context_.poll_one() == 0 || ara_burst_ms_ == 0 ||
+            !ara_call_starts_burst_) {
+            return;
+        }
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < deadline &&
+               ara_context_.run_one_for(
+                   std::chrono::milliseconds(ara_burst_ms_))) {
+            // the next call of the same host sequence ran; wait for another
+        }
+    }
+
+    /**
+     * Called from inside ARA calls that the host repeats on its own
+     * (`notifyModelUpdates()`), so that `poll_ara_context()` does not wait for
+     * a follow-up call after them.
+     */
+    void mark_ara_call_periodic() { ara_call_starts_burst_ = false; }
 #endif
 
     /**
@@ -326,6 +363,12 @@ class MainContext {
     asio::io_context ara_context_;
     asio::executor_work_guard<asio::io_context::executor_type> ara_work_guard_{
         ara_context_.get_executor()};
+    bool ara_call_starts_burst_ = true;
+    const unsigned int ara_burst_ms_ = [] {
+        const char* value = std::getenv("YABRIDGE_ARA_BURST_MS");
+        return value ? static_cast<unsigned int>(std::strtoul(value, nullptr, 10))
+                     : 0u;
+    }();
 #endif
     /**
      * Start a timer to periodically check whether the host processes belong to
